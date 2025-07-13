@@ -19,7 +19,6 @@
 
 /* Call as `burndisk <read|write> diskname` */
 
-
 int main(int argc, char** argv) {
   char *prog_name = argc >= 1 ? argv[0] : "burndisk";
   if (argc != 3) {
@@ -33,7 +32,7 @@ int main(int argc, char** argv) {
   char *diskname = argv[2];
 
   /* Open the block device and get its size */
-  int disk_fd = open(diskname, O_RDWR|O_DIRECT, 0);  // FIXME: O_SYNC necessary for error reporting
+  int disk_fd = open(diskname, O_RDWR|O_DIRECT, 0);  // FIXME: O_SYNC necessary to detect write errors?
   if (disk_fd == -1) {
     err(1, "open %s", diskname);
   }
