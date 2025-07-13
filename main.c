@@ -65,8 +65,11 @@ int main(int argc, char** argv) {
 	if (fstat(STDOUT_FILENO, &stdout_sb) == -1) {
 		err(1, "fstat stdout");
 	}
-	bool stdout_is_pipe = (sb.st_mode & S_IFMT) == S_IFIFO;
-	bool stdout_is_file = (sb.st_mode & S_IFMT) == S_IFREG;
+	bool stdout_is_terminal = (stdout_sb.st_mode & S_IFMT) == S_IFCHR;
+	bool stdout_is_file = (stdout_sb.st_mode & S_IFMT) == S_IFREG;
+	if (stdout_is_file) {
+		setvbuf(stdout, NULL, _IONBF, 0);
+	}
 
 	/* Walk the disk */
 	off_t pos = 0;
@@ -88,10 +91,20 @@ int main(int argc, char** argv) {
 			}
 			// Report status each 256MiB
 			if (blk % (1024 * 64) == 0) {
-				warnx("Block %zu, %luMiB written\n", blk, blk / 256);
+				if (stdout_is_file) {
+					lseek(STDOUT_FILENO, 0, SEEK_SET);
+					ftruncate(STDOUT_FILENO, 0);
+				}
+				if (stdout_is_terminal) {
+					// TODO: erase previous line
+				}
+				printf("Block %zu, %luMiB written\n", blk, blk / 256);
+				fflush(stdout);
 			}
 			pos += BLKSIZE;
 		}
+		printf("Disk write completed. %zu blocks, %luMiB verified\n", num_blocks, num_blocks / 256);
+
 	}
 	else {
 		char* read_buf = _buf;
@@ -111,13 +124,19 @@ int main(int argc, char** argv) {
 			if (memcmp(window, read_buf, BLKSIZE) == 0) {
 				errx(1, "Block %zd failed verification, dumping to /tmp.", blk);
 			}
+			// Report status each 256MiB
 			if (blk % (1024 * 64) == 0) {
-				// Report status each 256MiB
-				warnx("Block %zu, %luMiB verified\n", blk, blk / 256);
+				if (stdout_is_file) {
+					lseek(STDOUT_FILENO, 0, SEEK_SET);
+					ftruncate(STDOUT_FILENO, 0);
+				}
+				if (stdout_is_terminal) {
+					// TODO: erase previous line
+				}
+				printf("Block %zu, %luMiB verified\n", blk, blk / 256);
 			}
-			d pos
-			+=
-			BLKSIZE;
+			pos += BLKSIZE;
 		}
+		printf("Disk verification completed. %zu blocks, %luMiB verified\n", num_blocks, num_blocks / 256);
 	}
 }
