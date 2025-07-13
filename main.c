@@ -1,0 +1,110 @@
+#define _GNU_SOURCE
+#include <assert.h>
+#include <err.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+
+#define BLKSIZE 4096
+#define BUFSIZE (BLKSIZE*2)
+#define RAND_SEED_BUF_INIT 42
+#define RAND_SEED_DISK_WALK 69420
+
+/* Call as `burndisk <read|write> diskname` */
+
+
+int main(int argc, char** argv) {
+  char *prog_name = argc >= 1 ? argv[0] : "burndisk";
+  if (argc != 3) {
+    errx(1, "Usage: %s <read|write> diskname", prog_name);
+  }
+  int is_read = strcmp(argv[1], "read") == 0;
+  int is_write = strcmp(argv[1], "write") == 0;
+  if (!is_read && !is_write) {
+    errx(1, "Use \"read\" or \"write\" not \"%s\".", argv[1]);
+  }
+  char *diskname = argv[2];
+
+  /* Open the block device and get its size */
+  int disk_fd = open(diskname, O_RDWR|O_DIRECT, 0);  // FIXME: O_SYNC necessary for error reporting
+  if (disk_fd == -1) {
+    err(1, "open %s", diskname);
+  }
+  struct stat sb;
+  if (fstat(disk_fd, &sb) == -1) {
+    err(1, "fstat");
+  }
+  assert((sb.st_mode & S_IFMT) == S_IFBLK);
+  uint64_t dev_byte_count;
+  if (ioctl(disk_fd, BLKGETSIZE64, &dev_byte_count) == -1)  {
+    err(1, "ioctl BLKGETSIZE64");
+  }
+  assert(dev_byte_count % 4096 == 0);
+  unsigned long num_blocks = dev_byte_count / 4096;
+
+  /* Allocate and initialize a buffer to hold our random pattern */
+  char *buf = mmap(NULL, BUFSIZE, PROT_READ|PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+  if (buf == NULL) {
+    err(1, "mmap");
+  }
+  int *p = (int*) buf;
+  srandom(RAND_SEED_BUF_INIT);
+  for (int i = 0; i < BUFSIZE/sizeof(int); i+=2) {
+    p[i] = random();
+  }
+
+  /* Walk the disk */
+  off_t pos = 0;
+  srandom(RAND_SEED_DISK_WALK);
+  char *_buf = mmap(NULL, BLKSIZE, PROT_READ|PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+  size_t *tag = (size_t*) &_buf[BLKSIZE/2];
+  assert(!((uintptr_t)tag & ~-sizeof(size_t)));  // Check that *tag is suitably aligned
+  if (is_write) {
+    char *write_buf = _buf;
+    for (size_t blk = 0; blk < num_blocks; ++blk) {
+      long window_offset = random() % BLKSIZE;
+      char *window = &buf[window_offset];
+      memcpy(write_buf, window, BLKSIZE);
+      /* Tag the pattern in the middle of the block with its block number */
+      *tag = blk;
+      if (pwrite(disk_fd, write_buf, BLKSIZE, pos) == -1) {
+        /* TODO: Error recovery/continue */
+        err(1, "Failed write at block %zd", blk);
+      }
+      if (blk % (1024*64) == 0) {  // Report status each 256MiB
+        warnx("Block %zu, %luMiB written\n", blk, blk / 256);
+      }
+      pos += BLKSIZE;
+    }
+  } else {
+    char *read_buf = _buf;
+    for (size_t blk = 0; blk < num_blocks; ++blk) {
+      long window_offset = random() % BLKSIZE;
+      char *window = &buf[window_offset];
+      ssize_t res;
+      if ((res = pread(disk_fd, read_buf, BLKSIZE, pos)) != BLKSIZE) {
+        /* TODO: Error recovery/continue */
+        err(1, "Failed read at block %zd, wanted %zd got %zd bytes", blk, (size_t) BLKSIZE, res);
+      }
+      /* Verify the tag */
+      if (*tag != blk) {
+        errx(1, "Block %zu verification failed. Got %zu, expected the block number.",blk, *tag);
+      }
+      /* Verify the entire block */
+      if (memcmp(window, read_buf, BLKSIZE) == 0) {
+        errx(1, "Block %zd failed verification, dumping to /tmp.", blk);
+      }
+      if (blk % (1024*64) == 0) {  // Report status each 256MiB
+        warnx("Block %zu, %luMiB verified\n", blk, blk / 256);
+      }
+      pos += BLKSIZE;
+    }
+  }
+}
