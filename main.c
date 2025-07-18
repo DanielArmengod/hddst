@@ -14,11 +14,20 @@
 #include <unistd.h>
 
 #define BLKSIZE 4096
-#define BUFSIZE (BLKSIZE * 2)
+#define RANDBUFSIZE (BLKSIZE * 40)
 #define RAND_SEED_BUF_INIT 42
 #define RAND_SEED_DISK_WALK 69420
 
 /* Call as `burndisk <read|write> diskname` */
+
+size_t get_disk_4k_blocks(int disk_fd) {
+	long ret;
+	if (ioctl(disk_fd, BLKGETSIZE64, &ret) == -1) {
+		err(1, "ioctl BLKGETSIZE64");
+	}
+	assert(ret % 4096 == 0);
+	return (size_t) (ret / 4096);
+}
 
 int main(int argc, char** argv) {
 	char* prog_name = argc >= 1 ? argv[0] : "burndisk";
@@ -41,22 +50,20 @@ int main(int argc, char** argv) {
 	if (fstat(disk_fd, &sb) == -1) {
 		err(1, "fstat");
 	}
-	assert((sb.st_mode & S_IFMT) == S_IFBLK);
-	uint64_t dev_byte_count;
-	if (ioctl(disk_fd, BLKGETSIZE64, &dev_byte_count) == -1) {
-		err(1, "ioctl BLKGETSIZE64");
+	if ((sb.st_mode & S_IFMT) != S_IFBLK) {
+		warnx(1, "File %s is not a block device.", diskname);
 	}
-	assert(dev_byte_count % 4096 == 0);
-	unsigned long num_blocks = dev_byte_count / 4096;
+	size_t num_blocks = get_disk_4k_blocks(disk_fd);
 
 	/* Allocate and initialize a buffer to hold our random pattern */
-	char* buf = mmap(NULL, BUFSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+	char* buf = mmap(NULL, RANDBUFSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
 	if (buf == NULL) {
 		err(1, "mmap");
 	}
 	int* p = (int*)buf;
 	srandom(RAND_SEED_BUF_INIT);
-	for (int i = 0; i < BUFSIZE / sizeof(int); i += 2) {
+	// Stride length deliberately yields a 0xDEADBEEF_00000000 pattern for easy recognition
+	for (int i = 0; i < RANDBUFSIZE / sizeof(int); i += 2) {
 		p[i] = random();
 	}
 
@@ -74,11 +81,14 @@ int main(int argc, char** argv) {
 	/* Walk the disk */
 	off_t pos = 0;
 	srandom(RAND_SEED_DISK_WALK);
-	char* _buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
-	size_t* tag = (size_t*)&_buf[BLKSIZE / 2];
-	assert(!((uintptr_t)tag & ~-sizeof(size_t))); // Check that *tag is suitably aligned
+	// Buffer used for I/O to the disk
+	char* io_buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+	// Our tag is always in the middle of the block
+	size_t* tag = (size_t*)&io_buf[BLKSIZE / 2];
+	// Check that *tag is suitably aligned
+	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_write) {
-		char* write_buf = _buf;
+		char* write_buf = io_buf;
 		for (size_t blk = 0; blk < num_blocks; ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
@@ -107,7 +117,7 @@ int main(int argc, char** argv) {
 
 	}
 	else {
-		char* read_buf = _buf;
+		char* read_buf = io_buf;
 		for (size_t blk = 0; blk < num_blocks; ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
