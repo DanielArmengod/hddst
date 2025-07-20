@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
 		err(1, "fstat");
 	}
 	if ((sb.st_mode & S_IFMT) != S_IFBLK) {
-		warnx(1, "File %s is not a block device.", diskname);
+		warnx("File %s is not a block device.", diskname);
 	}
 	size_t num_blocks = get_disk_4k_blocks(disk_fd);
 
