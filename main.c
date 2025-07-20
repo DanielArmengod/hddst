@@ -12,6 +12,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdatomic.h>
+#include <signal.h>
 
 #define BLKSIZE 4096
 #define RANDBUFSIZE (BLKSIZE * 40)
@@ -19,6 +21,11 @@
 #define RAND_SEED_DISK_WALK 69420
 
 /* Call as `burndisk <read|write> diskname` */
+atomic_bool terminate_requested = false;
+
+void sighandler(int _sig) {
+	atomic_store_explicit(&terminate_requested, true, memory_order_relaxed);
+}
 
 size_t get_disk_4k_blocks(int disk_fd) {
 	long ret;
@@ -30,6 +37,12 @@ size_t get_disk_4k_blocks(int disk_fd) {
 }
 
 int main(int argc, char** argv) {
+	/* Trap SIGTERM & SIGINT to exit gracefully */
+	struct sigaction sa = {
+		.sa_handler = sighandler,
+	};
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
 	char* prog_name = argc >= 1 ? argv[0] : "burndisk";
 	if (argc != 3) {
 		errx(1, "Usage: %s <read|write> diskname", prog_name);
@@ -89,7 +102,7 @@ int main(int argc, char** argv) {
 	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_write) {
 		char* write_buf = io_buf;
-		for (size_t blk = 0; blk < num_blocks; ++blk) {
+		for (size_t blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
 			memcpy(write_buf, window, BLKSIZE);
@@ -118,7 +131,7 @@ int main(int argc, char** argv) {
 	}
 	else {
 		char* read_buf = io_buf;
-		for (size_t blk = 0; blk < num_blocks; ++blk) {
+		for (size_t blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
 			ssize_t res;
