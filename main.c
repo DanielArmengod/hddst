@@ -161,11 +161,10 @@ int main(int argc, char** argv) {
 	// Check that *tag is suitably aligned
 	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_write) {
-		char* write_buf = io_buf;
 		for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
-			memcpy(write_buf, window, BLKSIZE);
+			memcpy(io_buf, window, BLKSIZE);
 			/* Tag the pattern in the middle of the block with its block number */
 			*tag = blk;
 			if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
@@ -190,7 +189,6 @@ int main(int argc, char** argv) {
 			print_failures(&failures);
 	}
 	else {
-		char* read_buf = io_buf;
 		for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
