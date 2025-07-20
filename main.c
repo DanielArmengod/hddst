@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
 	}
 	int* p = (int*)buf;
 	srandom(RAND_SEED_BUF_INIT);
-	// Stride length deliberately yields a 0xDEADBEEF_00000000 pattern for easy recognition
+	// Stride length deliberately yields a 0xDEADBEEF_00000000 pattern for easy hexdump recognition
 	for (int i = 0; i < RANDBUFSIZE / sizeof(int); i += 2) {
 		p[i] = random();
 	}
