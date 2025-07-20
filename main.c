@@ -20,7 +20,6 @@
 #define RAND_SEED_BUF_INIT 42
 #define RAND_SEED_DISK_WALK 69420
 
-/* Call as `burndisk <read|write> diskname` */
 atomic_bool terminate_requested = false;
 
 void sighandler(int _sig) {
@@ -35,6 +34,11 @@ size_t get_disk_4k_blocks(int disk_fd) {
 	assert(ret % 4096 == 0);
 	return (size_t) (ret / 4096);
 }
+
+/* Call as `burndisk <read|write> diskname`
+ * Outputs periodic status information and a final execution summary to stdout,
+ * errors and exceptional conditions to stderr.
+ */
 
 int main(int argc, char** argv) {
 	/* Trap SIGTERM & SIGINT to exit gracefully */
