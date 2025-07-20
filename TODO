@@ -1,0 +1,2 @@
+Add MB/s to the progress log lines and execution summary report.
+Add support for random I/O pattern.
