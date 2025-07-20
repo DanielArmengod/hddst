@@ -35,6 +35,60 @@ size_t get_disk_4k_blocks(int disk_fd) {
 	return (size_t) (ret / 4096);
 }
 
+typedef struct {
+	size_t *data;
+	size_t size;
+	size_t capacity;
+} blk_arr_t;
+
+blk_arr_t blk_array_init() {
+	const size_t DEFAULT_CAP = 512;
+	void *data = malloc(DEFAULT_CAP * sizeof(size_t));
+	blk_arr_t retval = {
+		.data = data,
+		.size = 0,
+		.capacity = DEFAULT_CAP,
+	};
+	return retval;
+}
+
+void push_blk(blk_arr_t *arr, size_t blk) {
+	/* If the disk has more than 1M bad blocks we just don't care any more */
+	if (arr->size > 1000000)
+		return;
+	if (arr->size == arr->capacity) {
+		arr->data = realloc(arr->data, arr->capacity*2);
+		arr->capacity *= 2;
+	}
+	arr->data[arr->size] = blk;
+	arr->size += 1;
+}
+
+void print_failures(blk_arr_t *failures) {
+	// SIZE_MAX is 20 decimal digits maximum, +1 for the \n + 1 for the \0 at the very end
+	char *errors_buf = (char*) malloc(21*failures->size + 1);
+	size_t remaining = 21*failures->size + 1;
+	char *_cur = errors_buf;
+	for (int i = 0; i < failures->size; ++i) {
+		int _r = snprintf(_cur, remaining, "%zu\n", failures->data[i]);
+		_cur += _r;
+		remaining -= _r;
+		// TODO: Check that the substraction can be performed without underflowing.
+	}
+	printf("List of failed blocks:\n");
+	remaining = _cur - errors_buf;
+	_cur = errors_buf;
+	while (remaining > 0) {
+		size_t _r = fwrite(_cur, 1, remaining, stdout);
+		if (_r > 0) {
+			remaining -= _r;
+		} else {
+			warn("fwrite failed, errno may be set");
+			return;
+		}
+	}
+}
+
 /* Call as `burndisk <read|write> diskname`
  * Outputs periodic status information and a final execution summary to stdout,
  * errors and exceptional conditions to stderr.
@@ -96,6 +150,8 @@ int main(int argc, char** argv) {
 	}
 
 	/* Walk the disk */
+	size_t blk;
+	blk_arr_t failures = blk_array_init();
 	off_t pos = 0;
 	srandom(RAND_SEED_DISK_WALK);
 	// Buffer used for I/O to the disk
@@ -106,15 +162,14 @@ int main(int argc, char** argv) {
 	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_write) {
 		char* write_buf = io_buf;
-		for (size_t blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
+		for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
 			memcpy(write_buf, window, BLKSIZE);
 			/* Tag the pattern in the middle of the block with its block number */
 			*tag = blk;
-			if (pwrite(disk_fd, write_buf, BLKSIZE, pos) == -1) {
-				/* TODO: Error recovery/continue */
-				err(1, "Failed write at block %zd", blk);
+			if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
+				push_blk(&failures, blk);
 			}
 			// Report status each 256MiB
 			if (blk % (1024 * 64) == 0) {
@@ -125,32 +180,37 @@ int main(int argc, char** argv) {
 				if (stdout_is_terminal) {
 					// TODO: erase previous line
 				}
-				printf("Block %zu, %luMiB written\n", blk, blk / 256);
+				printf("Block %zu, %zuMiB written, %zu failures\n", blk, blk / 256, failures.size);
 				fflush(stdout);
 			}
 			pos += BLKSIZE;
 		}
-		printf("Disk write completed. %zu blocks, %luMiB verified\n", num_blocks, num_blocks / 256);
-
+		printf("Disk write completed. %zu blocks, %luMiB verified, %zu failures\n", blk, blk / 256, failures.size);
+		if (failures.size > 0)
+			print_failures(&failures);
 	}
 	else {
 		char* read_buf = io_buf;
-		for (size_t blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
+		for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
 			long window_offset = random() % BLKSIZE;
 			char* window = &buf[window_offset];
 			ssize_t res;
-			if ((res = pread(disk_fd, read_buf, BLKSIZE, pos)) != BLKSIZE) {
-				/* TODO: Error recovery/continue */
-				err(1, "Failed read at block %zd, wanted %zd got %zd bytes", blk, (size_t)BLKSIZE, res);
+			if ((res = pread(disk_fd, io_buf, BLKSIZE, pos)) != BLKSIZE) {
+				push_blk(&failures, blk);
+				/* TODO: Record this is an I/O failure, not a data verification failure */
 			}
-			/* Verify the tag */
-			if (*tag != blk) {
-				errx(1, "Block %zu verification failed. Got %zu, expected the block number.", blk, *tag);
+			/* Save the random pattern in the middle of the window,
+			   overwrite it with the tag we're expecting. */
+			char* mid_window = window + BLKSIZE/2;
+			size_t saved_tag;
+			memcpy(&saved_tag, mid_window, sizeof(saved_tag));
+			memcpy(mid_window, &blk, sizeof(saved_tag));
+			/* Verify the block */
+			if (memcmp(window, io_buf, BLKSIZE) != 0) {
+				push_blk(&failures, blk);
 			}
-			/* Verify the entire block */
-			if (memcmp(window, read_buf, BLKSIZE) == 0) {
-				errx(1, "Block %zd failed verification, dumping to /tmp.", blk);
-			}
+			/* Restore the random pattern in the middle of the window */
+			memcpy(mid_window, &saved_tag, sizeof(saved_tag));
 			// Report status each 256MiB
 			if (blk % (1024 * 64) == 0) {
 				if (stdout_is_file) {
@@ -160,10 +220,12 @@ int main(int argc, char** argv) {
 				if (stdout_is_terminal) {
 					// TODO: erase previous line
 				}
-				printf("Block %zu, %luMiB verified\n", blk, blk / 256);
+				printf("Block %zu, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
 			}
 			pos += BLKSIZE;
 		}
-		printf("Disk verification completed. %zu blocks, %luMiB verified\n", num_blocks, num_blocks / 256);
+		printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
+		if (failures.size > 0)
+			print_failures(&failures);
 	}
 }
