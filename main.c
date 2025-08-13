@@ -61,15 +61,20 @@ int main(int argc, char** argv) {
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	char* prog_name = argc >= 1 ? argv[0] : "burndisk";
-	if (argc != 3) {
-		errx(1, "Usage: %s <read|write> diskname", prog_name);
+	if (argc != 4) {
+		errx(1, "Usage: %s <read|write> <sequential|random> diskname", prog_name);
 	}
-	int is_read = strcmp(argv[1], "read") == 0;
-	int is_write = strcmp(argv[1], "write") == 0;
+	bool is_read = strcmp(argv[1], "read") == 0;
+	bool is_write = strcmp(argv[1], "write") == 0;
 	if (!is_read && !is_write) {
-		errx(1, "Use \"read\" or \"write\" not \"%s\".", argv[1]);
+		errx(1, "First argument must be \"read\" or \"write\" not \"%s\".", argv[1]);
 	}
-	char* diskname = argv[2];
+	bool is_sequential = strcmp(argv[2], "sequential") == 0;
+	bool is_random = strcmp(argv[2], "random") == 0;
+	if (!is_sequential && !is_random) {
+		errx(1, "Second argument must be \"sequential\" or \"random\" not \"%s\".", argv[1]);
+	}
+	char* diskname = argv[3];
 
 	/* Open the block device and get its size */
 	int disk_fd = open(diskname, O_RDWR | O_DIRECT, 0); // FIXME: O_SYNC necessary to detect write errors?
