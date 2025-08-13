@@ -4,6 +4,8 @@
 #include <err.h>
 #include <stdio.h>
 
+#define MAX_BAD_BLOCKS 10000
+
 blk_arr_t blk_array_init() {
 	const size_t DEFAULT_CAP = 512;
 	void *data = malloc(DEFAULT_CAP * sizeof(size_t));
@@ -16,8 +18,8 @@ blk_arr_t blk_array_init() {
 }
 
 void push_blk(blk_arr_t *arr, size_t blk) {
-	/* If the disk has more than 1M bad blocks we just don't care any more */
-	if (arr->size > 1000000)
+	/* If the disk has more than 10k bad blocks we just don't care any more */
+	if (arr->size > MAX_BAD_BLOCKS)
 		return;
 	if (arr->size == arr->capacity) {
 		arr->data = realloc(arr->data, arr->capacity*2);
