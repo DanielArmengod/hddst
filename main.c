@@ -41,6 +41,18 @@ size_t get_disk_4k_blocks(int disk_fd) {
  * errors and exceptional conditions to stderr.
  */
 
+#define REPORT_STATUS(format, ...) \
+do { \
+	if (stdout_is_file) { \
+		lseek(STDOUT_FILENO, 0, SEEK_SET); \
+		ftruncate(STDOUT_FILENO, 0); \
+	} \
+	if (stdout_is_terminal) { \
+		; \
+	} \
+	printf(format, ##__VA_ARGS__); \
+} while (0)
+
 int main(int argc, char** argv) {
 	/* Trap SIGTERM & SIGINT to exit gracefully */
 	struct sigaction sa = {
@@ -93,6 +105,7 @@ int main(int argc, char** argv) {
 	bool stdout_is_terminal = (stdout_sb.st_mode & S_IFMT) == S_IFCHR;
 	bool stdout_is_file = (stdout_sb.st_mode & S_IFMT) == S_IFREG;
 	if (stdout_is_file) {
+		/* Disable stdout buffering */
 		setvbuf(stdout, NULL, _IONBF, 0);
 	}
 
@@ -118,17 +131,8 @@ int main(int argc, char** argv) {
 				push_blk(&failures, blk);
 			}
 			// Report status each 256MiB
-			if (blk % (1024 * 64) == 0) {
-				if (stdout_is_file) {
-					lseek(STDOUT_FILENO, 0, SEEK_SET);
-					ftruncate(STDOUT_FILENO, 0);
-				}
-				if (stdout_is_terminal) {
-					// TODO: erase previous line
-				}
-				printf("Block %zu, %zuMiB written, %zu failures\n", blk, blk / 256, failures.size);
-				fflush(stdout);
-			}
+			if (blk % (1024 * 64) == 0)
+				REPORT_STATUS("Block %zu, %zuMiB written, %zu failures\n", blk, blk/256, failures.size);
 			pos += BLKSIZE;
 		}
 		printf("Disk write completed. %zu blocks, %luMiB verified, %zu failures\n", blk, blk / 256, failures.size);
@@ -157,16 +161,8 @@ int main(int argc, char** argv) {
 			/* Restore the random pattern in the middle of the window */
 			memcpy(mid_window, &saved_tag, sizeof(saved_tag));
 			// Report status each 256MiB
-			if (blk % (1024 * 64) == 0) {
-				if (stdout_is_file) {
-					lseek(STDOUT_FILENO, 0, SEEK_SET);
-					ftruncate(STDOUT_FILENO, 0);
-				}
-				if (stdout_is_terminal) {
-					// TODO: erase previous line
-				}
-				printf("Block %zu, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
-			}
+			if (blk % (1024 * 64) == 0)
+				REPORT_STATUS("Block %zu, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
 			pos += BLKSIZE;
 		}
 		printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
