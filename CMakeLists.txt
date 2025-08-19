@@ -8,6 +8,8 @@ add_executable(untitled main.c
         blkvec.h
         randwalk.c
         randwalk.h
+        hash.c
+        hash.h
 )
 add_executable(feistel_test feistel_test.c
         randwalk.c
@@ -15,4 +17,7 @@ add_executable(feistel_test feistel_test.c
 
 add_executable(feistel_test_single feistel_test_single.c
         randwalk.c
+)
+add_executable(hash_test hash_test.c
+        hash.c
 )
