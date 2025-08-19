@@ -1,6 +1,6 @@
 #include "hash.h"
 
-uint32_t ejb_hash(const char *s, size_t len)
+uint32_t ejb_hash(const void *s, size_t len)
 {
 	unsigned char *key = (unsigned char*) s;
 	const uint32_t PRIME1 = 37;
