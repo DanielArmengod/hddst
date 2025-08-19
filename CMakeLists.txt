@@ -10,6 +10,8 @@ add_executable(untitled main.c
         randwalk.h
         hash.c
         hash.h
+        timespec.c
+        timespec.h
 )
 add_executable(feistel_test feistel_test.c
         randwalk.c
