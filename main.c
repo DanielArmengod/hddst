@@ -26,6 +26,8 @@
 #define RAND_SEED_BUF_INIT 42
 #define RAND_SEED_DISK_WALK 69420
 
+#define TERMINATE() atomic_load_explicit(&terminate_requested, memory_order_relaxed)
+
 atomic_bool terminate_requested = false;
 
 void sighandler(int _sig) {
@@ -136,7 +138,7 @@ int main(int argc, char** argv) {
 	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_sequential) {
 		if (is_write) {
-			for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
+			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
 				long window_offset = random() % BLKSIZE;
 				char* window = &randbuf[window_offset];
 				memcpy(io_buf, window, BLKSIZE);
@@ -155,7 +157,7 @@ int main(int argc, char** argv) {
 				print_failures(&failures);
 		}
 		else {
-			for (blk = 0; blk < num_blocks && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk) {
+			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
 				long window_offset = random() % BLKSIZE;
 				char* window = &randbuf[window_offset];
 				ssize_t res;
@@ -201,7 +203,7 @@ int main(int argc, char** argv) {
 		size_t last_zone_remainder = num_blocks % (1<<disk_bit_offset);
 		size_t zone;
 		size_t blk_cnt = 0;
-		for (zone = 0; zone < zone_cnt && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++zone) {
+		for (zone = 0; zone < zone_cnt && !TERMINATE(); ++zone) {
 			unsigned zone_bit_offset   = random() % zone_size_range;
 			size_t   subzone_size      = BLKSIZE << zone_bit_offset;
 			size_t   subzone_blk_cnt   = 1<<(disk_bit_offset - zone_bit_offset);
@@ -209,11 +211,11 @@ int main(int argc, char** argv) {
 			size_t   subzone_idx, subzone;
 			randwalk_state_t state;
 			init_randwalk_state(&state, zone_size_range - zone_bit_offset);
-			for (subzone_idx = 0; subzone_idx < subzone_blk_cnt && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++subzone_idx) {
+			for (subzone_idx = 0; subzone_idx < subzone_blk_cnt && !TERMINATE(); ++subzone_idx) {
 				bool first_in_subzone=true;
 				subzone = feistel(&state, subzone_idx);
 				size_t blk_idx;
-				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !atomic_load_explicit(&terminate_requested, memory_order_relaxed); ++blk_idx) {
+				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !TERMINATE(); ++blk_idx) {
 					blk = zone*(1<<disk_bit_offset) + subzone*(1<<zone_bit_offset) + blk_idx;  // TODO move this outside the loop
 					pos = blk * BLKSIZE;
 					size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
