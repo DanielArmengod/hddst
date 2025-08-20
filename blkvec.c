@@ -19,7 +19,7 @@ blk_arr_t blk_array_init() {
 
 void push_blk(blk_arr_t *arr, size_t blk) {
 	/* If the disk has more than 10k bad blocks we just don't care any more */
-	if (arr->size > MAX_BAD_BLOCKS)
+	if (arr->size >= MAX_BAD_BLOCKS)
 		return;
 	if (arr->size == arr->capacity) {
 		arr->data = realloc(arr->data, arr->capacity*2);
