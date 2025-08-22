@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 #include <signal.h>
 #include <time.h>
+#include <aio.h>
 
 #include "blkvec.h"
 #include "hash.h"
@@ -61,6 +62,73 @@ do { \
 	} \
 	printf(format, ##__VA_ARGS__); \
 } while (0)
+
+typedef struct
+{
+	const void *randbuf;
+	void *io_buf;
+	blk_arr_t *failures;
+	size_t *failure_cnt;
+	long salt;
+	int disk_fd;
+	bool is_write;
+}	process_block_params_t;
+
+void process_block(size_t blk, process_block_params_t *params) {
+	const void *randbuf = params->randbuf;
+	void *io_buf = params->io_buf;
+	blk_arr_t *failures = params->failures;
+	size_t *failure_cnt = params->failure_cnt;
+	long salt = params->salt;  // TODO incorporate this in the ejb_hash function
+	int disk_fd = params->disk_fd;
+	bool is_write = params->is_write;
+
+	size_t pos = blk * BLKSIZE;
+	size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
+	const void* randbuf_window = randbuf + window_offset;
+	size_t* tag = io_buf + (BLKSIZE / 2);
+
+	if (is_write) {
+		memcpy(io_buf, randbuf_window, BLKSIZE);
+		/* Tag the pattern in the middle of the block with its block number */
+		*tag = blk;
+		if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
+			push_blk(failures, blk);
+			*failure_cnt+=1;
+		}
+	}
+
+	else /* is_read */ {
+		if (pread(disk_fd, io_buf, BLKSIZE, pos) != BLKSIZE) {
+			push_blk(failures, blk);
+			*failure_cnt+=1;
+			goto end_read;
+		}
+		/* Save the random pattern in the middle of the window, overwrite it with the tag we're expecting. */
+		void* mid_window = (void*) randbuf_window + BLKSIZE/2;
+		size_t saved_tag;
+		memcpy(&saved_tag, mid_window, sizeof(saved_tag));
+		memcpy(mid_window, &blk, sizeof(saved_tag));
+		/* Verify the block */
+		if (memcmp(randbuf_window, io_buf, BLKSIZE) != 0) {
+			push_blk(failures, blk);
+			*failure_cnt+=1;
+		}
+		/* Restore the random pattern in the middle of the window */
+		memcpy(mid_window, &saved_tag, sizeof(saved_tag));
+end_read:
+		;
+	}
+}
+
+double calculate_speed(struct timespec *ts_last) {
+	const double MiB_processed = 256;
+	struct timespec ts_now;
+	clock_gettime(CLOCK_REALTIME, &ts_now);
+	double elapsed = tstod(timespec_sub(ts_now, *ts_last));
+	*ts_last = ts_now;
+	return MiB_processed / elapsed;
+}
 
 int main(int argc, char** argv) {
 	/* Trap SIGTERM & SIGINT to exit gracefully */
@@ -126,65 +194,31 @@ int main(int argc, char** argv) {
 	/* Walk the disk */
 	struct timespec ts_last;
 	clock_gettime(CLOCK_REALTIME, &ts_last);
-	size_t blk;
+	size_t blk, failure_cnt = 0;
 	blk_arr_t failures = blk_array_init();
-	off_t pos = 0;
 	srandom(RAND_SEED_DISK_WALK);
 	// Buffer used for I/O to the disk
 	void* io_buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
-	// Our tag is always in the middle of the block
-	size_t* tag = io_buf + (BLKSIZE / 2);
-	// Check that *tag is suitably aligned
-	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
+	process_block_params_t params = {
+		.disk_fd = disk_fd,
+		.is_write = is_write,
+		.randbuf = randbuf,
+		.io_buf = io_buf,
+		.failure_cnt = &failure_cnt,
+		.failures = &failures
+	};
+
 	if (is_sequential) {
-		if (is_write) {
-			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
-				long window_offset = random() % BLKSIZE;
-				void* window = randbuf + window_offset;
-				memcpy(io_buf, window, BLKSIZE);
-				/* Tag the pattern in the middle of the block with its block number */
-				*tag = blk;
-				if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
-					push_blk(&failures, blk);
-				}
-				// Report status each 256MiB
-				if (blk % (1024 * 64) == 0)
-					REPORT_STATUS("Block %zu, %zuMiB written, %zu failures\n", blk, blk/256, failures.size);
-				pos += BLKSIZE;
+		for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
+			process_block(blk, &params);
+			// Report status each 256MiB
+			if (blk % (1024 * 64) == 1024 * 64 - 1) {
+				double speed = calculate_speed(&ts_last);
+				if (is_write)
+					REPORT_STATUS("Block %zu, %zuMiB written, %f MiB/s, %zu failures\n", blk, blk/256, speed, failure_cnt);
+				else
+					REPORT_STATUS("Block %zu, %zuMiB verified, %f MiB/s, %zu failures\n", blk, blk / 256, speed, failure_cnt);
 			}
-			printf("Disk write completed. %zu blocks, %luMiB verified, %zu failures\n", blk, blk / 256, failures.size);
-			if (failures.size > 0)
-				print_failures(&failures);
-		}
-		else {
-			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
-				long window_offset = random() % BLKSIZE;
-				void* window = randbuf + window_offset;
-				ssize_t res;
-				if ((res = pread(disk_fd, io_buf, BLKSIZE, pos)) != BLKSIZE) {
-					push_blk(&failures, blk);
-					/* TODO: Record this is an I/O failure, not a data verification failure */
-				}
-				/* Save the random pattern in the middle of the window,
-				   overwrite it with the tag we're expecting. */
-				void* mid_window = window + BLKSIZE/2;
-				size_t saved_tag;
-				memcpy(&saved_tag, mid_window, sizeof(saved_tag));
-				memcpy(mid_window, &blk, sizeof(saved_tag));
-				/* Verify the block */
-				if (memcmp(window, io_buf, BLKSIZE) != 0) {
-					push_blk(&failures, blk);
-				}
-				/* Restore the random pattern in the middle of the window */
-				memcpy(mid_window, &saved_tag, sizeof(saved_tag));
-				// Report status each 256MiB
-				if (blk % (1024 * 64) == 0)
-					REPORT_STATUS("Block %zu, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
-				pos += BLKSIZE;
-			}
-			printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
-			if (failures.size > 0)
-				print_failures(&failures);
 		}
 	}
 	else /* is_random */ {
@@ -212,105 +246,43 @@ int main(int argc, char** argv) {
 			randwalk_state_t state;
 			init_randwalk_state(&state, zone_size_range - zone_bit_offset);
 			for (subzone_idx = 0; subzone_idx < subzone_blk_cnt && !TERMINATE(); ++subzone_idx) {
-				bool first_in_subzone=true;
 				subzone = feistel(&state, subzone_idx);
 				size_t blk_idx;
 				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !TERMINATE(); ++blk_idx) {
 					blk = zone*(1<<disk_bit_offset) + subzone*(1<<zone_bit_offset) + blk_idx;  // TODO move this outside the loop
-					pos = blk * BLKSIZE;
-					size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
-					void* randbuf_window = randbuf + window_offset;
-					if (is_write) {
-						memcpy(io_buf, randbuf_window, BLKSIZE);
-						/* Tag the pattern in the middle of the block with its block number */
-						*tag = blk;
-						if (first_in_subzone)
-							printf("Writing blk %zu at pos %lu\n", blk, pos);
-						first_in_subzone=false;
-						if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
-							push_blk(&failures, blk);
-						}
-					} else /* is_read */ {
-						if (pread(disk_fd, io_buf, BLKSIZE, pos) != BLKSIZE) {
-							push_blk(&failures, blk);
-						}
-						/* Save the random pattern in the middle of the window, overwrite it with the tag we're expecting. */
-						void* mid_window = randbuf_window  + BLKSIZE/2;
-						size_t saved_tag;
-						memcpy(&saved_tag, mid_window, sizeof(saved_tag));
-						memcpy(mid_window, &blk, sizeof(saved_tag));
-						/* Verify the block */
-						if (memcmp(randbuf_window, io_buf, BLKSIZE) != 0) {
-							push_blk(&failures, blk);
-						}
-						/* Restore the random pattern in the middle of the window */
-						memcpy(mid_window, &saved_tag, sizeof(saved_tag));
+					process_block(blk, &params);
 					}
 					blk_cnt += 1;
 					// Report status each 256MiB
 					if (blk_cnt % (1024 * 64) == 0) {
-						const double MiB_processed = 256;
-						struct timespec ts_now;
-						clock_gettime(CLOCK_REALTIME, &ts_now);
-						double elapsed = tstod(timespec_sub(ts_now, ts_last));
-						ts_last = ts_now;
+						double speed = calculate_speed(&ts_last);
 						if (is_write)
-							REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, MiB_processed/elapsed, failures.size);
+							REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 						else /* is_read */
-							REPORT_STATUS("%zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, MiB_processed/elapsed, failures.size);
+							REPORT_STATUS("%zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 					}
 				}
 			}
-		}
 		printf("Random walk finished, now %zu blocks remaining in the last zone.\n", last_zone_remainder);
 		size_t blk_start = zone_cnt*(1<<disk_bit_offset);
-		for (size_t blk_idx = 0; blk_idx < last_zone_remainder; ++blk_idx) {
+		for (size_t blk_idx = 0; blk_idx < last_zone_remainder && !TERMINATE(); ++blk_idx) {
 			blk = blk_start + blk_idx;
-			pos = blk * BLKSIZE;
-			size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
-			void* randbuf_window = randbuf + window_offset;
-			if (is_write) {
-				memcpy(io_buf, randbuf_window, BLKSIZE);
-				/* Tag the pattern in the middle of the block with its block number */
-				*tag = blk;
-				// if (first_in_subzone)
-				// 	warnx("Writing blk %zu at pos %lu", blk, pos);
-				// first_in_subzone=false;
-				if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
-					push_blk(&failures, blk);
-				}
-			} else /* is_read */ {
-				if (pread(disk_fd, io_buf, BLKSIZE, pos) != BLKSIZE) {
-					push_blk(&failures, blk);
-				}
-				/* Save the random pattern in the middle of the window, overwrite it with the tag we're expecting. */
-				void* mid_window = randbuf_window + BLKSIZE/2;
-				size_t saved_tag;
-				memcpy(&saved_tag, mid_window, sizeof(saved_tag));
-				memcpy(mid_window, &blk, sizeof(saved_tag));
-				/* Verify the block */
-				if (memcmp(randbuf_window, io_buf, BLKSIZE) != 0) {
-					push_blk(&failures, blk);
-				}
-				/* Restore the random pattern in the middle of the window */
-				memcpy(mid_window, &saved_tag, sizeof(saved_tag));
-			}
+			process_block(blk, &params);
 			blk_cnt += 1;
 			// Report status each 256MiB
 			if (blk_cnt % (1024 * 64) == 0) {
-				const double MiB_processed = 256;
-				struct timespec ts_now;
-				clock_gettime(CLOCK_REALTIME, &ts_now);
-				double elapsed = tstod(timespec_sub(ts_now, ts_last));
-				ts_last = ts_now;
+				double speed = calculate_speed(&ts_last);
 				if (is_write)
-					REPORT_STATUS("Final zone, %zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, MiB_processed/elapsed, failures.size);
+					REPORT_STATUS("Final zone, %zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 				else /* is_read */
-					REPORT_STATUS("Final zone, %zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, MiB_processed/elapsed, failures.size);
+					REPORT_STATUS("Final zone, %zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 			}
 		}
-		printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failures.size);
-		if (failures.size > 0)
-			print_failures(&failures);
+	}
+
+	printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
+	if (failures.size > 0) {
+		printf("Printing first MAX_BAD_BLOCKS failures\n");
+		print_failures(&failures);
 	}
 }
