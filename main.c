@@ -44,15 +44,10 @@ size_t get_disk_4k_blocks(int disk_fd) {
 	return (size_t) (ret / 4096);
 }
 
-/* Call as `burndisk <read|write> [sequential] <diskname>`
- * or      `burndisk <read|write> [random] <diskname>
- * zone_size is fixed at 1GiB but may be changed in the future
- * Outputs periodic status information and a final execution summary to stdout,
- * errors and exceptional conditions to stderr.
- */
-
 #define REPORT_STATUS(format, ...) \
 do { \
+	double elapsed; \
+  double speed = calculate_speed(&ts_last, &elapsed); \
 	if (stdout_is_file) { \
 		lseek(STDOUT_FILENO, 0, SEEK_SET); \
 		ftruncate(STDOUT_FILENO, 0); \
@@ -61,6 +56,16 @@ do { \
 		; \
 	} \
 	printf(format, ##__VA_ARGS__); \
+	write(4, &elapsed, sizeof(elapsed)); \
+} while (0)
+
+#define REPORT_STATUS_RANDWALK() \
+do { \
+	double elapsed; \
+	(void) calculate_speed(&ts_zone_last, &elapsed); \
+	uint64_t exp_as_u64 = (uint64_t) subzone_blk_cnt_exponent; \
+	write(5, &elapsed, sizeof(elapsed)); \
+	write(5, &exp_as_u64, sizeof(uint64_t)); \
 } while (0)
 
 typedef struct
@@ -121,15 +126,27 @@ end_read:
 	}
 }
 
-double calculate_speed(struct timespec *ts_last) {
+double calculate_speed(struct timespec *ts_last, double *elapsed) {
 	const double MiB_processed = 256;
 	struct timespec ts_now;
 	clock_gettime(CLOCK_REALTIME, &ts_now);
-	double elapsed = tstod(timespec_sub(ts_now, *ts_last));
+	*elapsed = tstod(timespec_sub(ts_now, *ts_last));
 	*ts_last = ts_now;
-	return MiB_processed / elapsed;
+	return MiB_processed / *elapsed;
 }
 
+/* Call as `burndisk <read|write> [sequential] <diskname>`
+ * or      `burndisk <read|write> [random] <diskname>
+ * zone_size is fixed at 1GiB but may be changed in the future
+ *
+ * Outputs periodic status information and a final execution summary to stdout,
+ * errors and exceptional conditions to stderr.
+ *
+ * Sequential pattern expects file descriptor 4 to be open for writing.
+ * Random pattern expects file descriptors 4 and 5 to be open for writing.
+ * FD 4 contains timestamps (double-precision float) at which 256MiB byte boundaries were written.
+ * FD 5 contains timestamps (double-precision float) and exponent (uint64_t) at zone change boundaries.
+ */
 int main(int argc, char** argv) {
 	/* Trap SIGTERM & SIGINT to exit gracefully */
 	struct sigaction sa = {
@@ -213,7 +230,6 @@ int main(int argc, char** argv) {
 			process_block(blk, &params);
 			// Report status each 256MiB
 			if (blk % (1024 * 64) == 1024 * 64 - 1) {
-				double speed = calculate_speed(&ts_last);
 				if (is_write)
 					REPORT_STATUS("Block %zu, %zuMiB written, %f MiB/s, %zu failures\n", blk, blk/256, speed, failure_cnt);
 				else
@@ -237,13 +253,14 @@ int main(int argc, char** argv) {
 		size_t last_zone_remainder = num_blocks % (1<<zone_blk_cnt_exponent);
 		size_t zone;
 		size_t blk_cnt = 0;
+		struct timespec ts_zone_last = ts_last;
 		for (zone = 0; zone < zone_cnt && !TERMINATE(); ++zone) {
 			unsigned subzone_blk_cnt_exponent = random() % zone_size_range;
 			size_t   subzone_size	            = BLKSIZE << subzone_blk_cnt_exponent;
 			size_t   subzone_cnt              = 1<<(zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
 			size_t   subzone_idx, subzone;
 			printf("############ Zone %zu size exponent is %u, there are %zu subzones each %zu bytes big\n",
-			       zone, subzone_blk_cnt_exponent, subzone_cnt, subzone_size);
+				zone, subzone_blk_cnt_exponent, subzone_cnt, subzone_size);
 			randwalk_state_t state;
 			init_randwalk_state(&state, zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
 			for (subzone_idx = 0; subzone_idx < subzone_cnt && !TERMINATE(); ++subzone_idx) {
@@ -252,11 +269,9 @@ int main(int argc, char** argv) {
 				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !TERMINATE(); ++blk_idx) {
 					blk = zone*(1<<zone_blk_cnt_exponent) + subzone*(1<<subzone_blk_cnt_exponent) + blk_idx;  // TODO move this outside the loop
 					process_block(blk, &params);
-					}
 					blk_cnt += 1;
 					// Report status each 256MiB
-					if (blk_cnt % (1024 * 64) == 0) {
-						double speed = calculate_speed(&ts_last);
+					if (blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 						if (is_write)
 							REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 						else /* is_read */
@@ -264,6 +279,8 @@ int main(int argc, char** argv) {
 					}
 				}
 			}
+			REPORT_STATUS_RANDWALK();
+		}
 		printf("Random walk finished, now %zu blocks remaining in the last zone.\n", last_zone_remainder);
 		size_t blk_start = zone_cnt*(1<<zone_blk_cnt_exponent);
 		for (size_t blk_idx = 0; blk_idx < last_zone_remainder && !TERMINATE(); ++blk_idx) {
@@ -271,8 +288,7 @@ int main(int argc, char** argv) {
 			process_block(blk, &params);
 			blk_cnt += 1;
 			// Report status each 256MiB
-			if (blk_cnt % (1024 * 64) == 0) {
-				double speed = calculate_speed(&ts_last);
+			if (blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 				if (is_write)
 					REPORT_STATUS("Final zone, %zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
 				else /* is_read */
