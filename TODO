@@ -1,6 +1,10 @@
-Move the read/write routine to a function.
 Replace explicit `for` loops with iterators, see how it changes how the code looks like.
  - Complicated patterns such as the "triple-nested + remainder" random walk can probably be reduced to a pulling from a single iterator that handles all that complexity.
 Add support to emit time-series progress data so that progress over time can be visualized in a graph.
 Distinguish I/O failures from content verification failures in `read` mode.
 Add support for checkpointing and restarting operation.
+
+
+
+Done items:
+Move the block processing code into a separate function to deduplicate code.

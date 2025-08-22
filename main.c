@@ -230,26 +230,27 @@ int main(int argc, char** argv) {
 		 * Each block has its own LBA that can be calculated. We hash this LBA to get a random offset into our buffer of
 		 * random data.
 		 * */
-		const int    disk_bit_offset = 18;  // There are 256 * 1024 * 4KiB blocks in 1GiB
-		const size_t disk_zone_size  = BLKSIZE * (1<<disk_bit_offset); // 1GiB
-		const int    zone_size_range = disk_bit_offset + 1;
-		size_t zone_cnt = num_blocks / (1<<disk_bit_offset);
-		size_t last_zone_remainder = num_blocks % (1<<disk_bit_offset);
+		const int    zone_blk_cnt_exponent = 18;  // There are 256 * 1024 * 4KiB blocks in 1GiB
+		const size_t disk_zone_size  = BLKSIZE * (1<<zone_blk_cnt_exponent); // 1GiB
+		const int    zone_size_range = zone_blk_cnt_exponent + 1;
+		size_t zone_cnt = num_blocks / (1<<zone_blk_cnt_exponent);
+		size_t last_zone_remainder = num_blocks % (1<<zone_blk_cnt_exponent);
 		size_t zone;
 		size_t blk_cnt = 0;
 		for (zone = 0; zone < zone_cnt && !TERMINATE(); ++zone) {
-			unsigned zone_bit_offset   = random() % zone_size_range;
-			size_t   subzone_size      = BLKSIZE << zone_bit_offset;
-			size_t   subzone_blk_cnt   = 1<<(disk_bit_offset - zone_bit_offset);
-			printf("############ Zone %zu bit offset is %u, there are %zu subzones each %zu bytes big\n", zone, zone_bit_offset, subzone_blk_cnt, subzone_size);
+			unsigned subzone_blk_cnt_exponent = random() % zone_size_range;
+			size_t   subzone_size	            = BLKSIZE << subzone_blk_cnt_exponent;
+			size_t   subzone_cnt              = 1<<(zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
 			size_t   subzone_idx, subzone;
+			printf("############ Zone %zu size exponent is %u, there are %zu subzones each %zu bytes big\n",
+			       zone, subzone_blk_cnt_exponent, subzone_cnt, subzone_size);
 			randwalk_state_t state;
-			init_randwalk_state(&state, zone_size_range - zone_bit_offset);
-			for (subzone_idx = 0; subzone_idx < subzone_blk_cnt && !TERMINATE(); ++subzone_idx) {
+			init_randwalk_state(&state, zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
+			for (subzone_idx = 0; subzone_idx < subzone_cnt && !TERMINATE(); ++subzone_idx) {
 				subzone = feistel(&state, subzone_idx);
 				size_t blk_idx;
 				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !TERMINATE(); ++blk_idx) {
-					blk = zone*(1<<disk_bit_offset) + subzone*(1<<zone_bit_offset) + blk_idx;  // TODO move this outside the loop
+					blk = zone*(1<<zone_blk_cnt_exponent) + subzone*(1<<subzone_blk_cnt_exponent) + blk_idx;  // TODO move this outside the loop
 					process_block(blk, &params);
 					}
 					blk_cnt += 1;
@@ -264,7 +265,7 @@ int main(int argc, char** argv) {
 				}
 			}
 		printf("Random walk finished, now %zu blocks remaining in the last zone.\n", last_zone_remainder);
-		size_t blk_start = zone_cnt*(1<<disk_bit_offset);
+		size_t blk_start = zone_cnt*(1<<zone_blk_cnt_exponent);
 		for (size_t blk_idx = 0; blk_idx < last_zone_remainder && !TERMINATE(); ++blk_idx) {
 			blk = blk_start + blk_idx;
 			process_block(blk, &params);
