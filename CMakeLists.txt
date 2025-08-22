@@ -3,6 +3,8 @@ project(hddst C)
 
 set(CMAKE_C_STANDARD 11)
 
+#add_compile_options(-Wall)
+
 add_executable(hddst main.c
         blkvec.c
         blkvec.h
