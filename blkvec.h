@@ -2,6 +2,8 @@
 #define UNTITLED_BLKVEC_H
 #include <stddef.h>
 
+#define MAX_BAD_BLOCKS 100000
+
 typedef struct {
 	size_t *data;
 	size_t size;

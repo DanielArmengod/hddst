@@ -4,7 +4,6 @@
 #include <err.h>
 #include <stdio.h>
 
-#define MAX_BAD_BLOCKS 10000
 
 blk_arr_t blk_array_init() {
 	const size_t DEFAULT_CAP = 512;
@@ -18,7 +17,7 @@ blk_arr_t blk_array_init() {
 }
 
 void push_blk(blk_arr_t *arr, size_t blk) {
-	/* If the disk has more than 10k bad blocks we just don't care any more */
+	/* If the disk has more than MAX_BAD_BLOCKS bad blocks we just don't care any more */
 	if (arr->size >= MAX_BAD_BLOCKS)
 		return;
 	if (arr->size == arr->capacity) {
