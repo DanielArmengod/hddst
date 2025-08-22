@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
 	size_t num_blocks = get_disk_4k_blocks(disk_fd);
 
 	/* Allocate and initialize a buffer to hold our random pattern */
-	char* randbuf = mmap(NULL, RANDBUFSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+	void* randbuf = mmap(NULL, RANDBUFSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
 	if (randbuf == NULL) {
 		err(1, "mmap");
 	}
@@ -131,16 +131,16 @@ int main(int argc, char** argv) {
 	off_t pos = 0;
 	srandom(RAND_SEED_DISK_WALK);
 	// Buffer used for I/O to the disk
-	char* io_buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+	void* io_buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
 	// Our tag is always in the middle of the block
-	size_t* tag = (size_t*)&io_buf[BLKSIZE / 2];
+	size_t* tag = io_buf + (BLKSIZE / 2);
 	// Check that *tag is suitably aligned
 	assert(!((uintptr_t)tag & ~-sizeof(size_t)));
 	if (is_sequential) {
 		if (is_write) {
 			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
 				long window_offset = random() % BLKSIZE;
-				char* window = &randbuf[window_offset];
+				void* window = randbuf + window_offset;
 				memcpy(io_buf, window, BLKSIZE);
 				/* Tag the pattern in the middle of the block with its block number */
 				*tag = blk;
@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
 		else {
 			for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
 				long window_offset = random() % BLKSIZE;
-				char* window = &randbuf[window_offset];
+				void* window = randbuf + window_offset;
 				ssize_t res;
 				if ((res = pread(disk_fd, io_buf, BLKSIZE, pos)) != BLKSIZE) {
 					push_blk(&failures, blk);
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
 				}
 				/* Save the random pattern in the middle of the window,
 				   overwrite it with the tag we're expecting. */
-				char* mid_window = window + BLKSIZE/2;
+				void* mid_window = window + BLKSIZE/2;
 				size_t saved_tag;
 				memcpy(&saved_tag, mid_window, sizeof(saved_tag));
 				memcpy(mid_window, &blk, sizeof(saved_tag));
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
 					blk = zone*(1<<disk_bit_offset) + subzone*(1<<zone_bit_offset) + blk_idx;  // TODO move this outside the loop
 					pos = blk * BLKSIZE;
 					size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
-					char* randbuf_window = &randbuf[window_offset];
+					void* randbuf_window = randbuf + window_offset;
 					if (is_write) {
 						memcpy(io_buf, randbuf_window, BLKSIZE);
 						/* Tag the pattern in the middle of the block with its block number */
@@ -235,7 +235,7 @@ int main(int argc, char** argv) {
 							push_blk(&failures, blk);
 						}
 						/* Save the random pattern in the middle of the window, overwrite it with the tag we're expecting. */
-						char* mid_window = &randbuf_window[BLKSIZE/2];
+						void* mid_window = randbuf_window  + BLKSIZE/2;
 						size_t saved_tag;
 						memcpy(&saved_tag, mid_window, sizeof(saved_tag));
 						memcpy(mid_window, &blk, sizeof(saved_tag));
@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
 			blk = blk_start + blk_idx;
 			pos = blk * BLKSIZE;
 			size_t window_offset = ejb_hash(&blk, sizeof(blk)) % (RANDBUFSIZE - BLKSIZE);
-			char* randbuf_window = &randbuf[window_offset];
+			void* randbuf_window = randbuf + window_offset;
 			if (is_write) {
 				memcpy(io_buf, randbuf_window, BLKSIZE);
 				/* Tag the pattern in the middle of the block with its block number */
@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
 					push_blk(&failures, blk);
 				}
 				/* Save the random pattern in the middle of the window, overwrite it with the tag we're expecting. */
-				char* mid_window = &randbuf_window[BLKSIZE/2];
+				void* mid_window = randbuf_window + BLKSIZE/2;
 				size_t saved_tag;
 				memcpy(&saved_tag, mid_window, sizeof(saved_tag));
 				memcpy(mid_window, &blk, sizeof(saved_tag));
