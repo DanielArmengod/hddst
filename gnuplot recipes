@@ -1,0 +1,2 @@
+filenames = system("ls -1 ts_4_sd*_text")
+plot for [file in filenames] file using 1:2 with lines
