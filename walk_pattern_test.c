@@ -1,0 +1,45 @@
+#include "walk_patterns.h"
+#include <err.h>
+#include <stdio.h>
+#include <string.h>
+
+
+/* Usage: walk_pattern_test <sequential> <blk_cnt>
+ *        walk_pattern_test <random> <blk_cnt> <zone_blk_cnt_exp>
+ */
+int main(int argc, char *argv[]) {
+	if (argc < 2)
+		errx(1, "Bad usage.");
+	bool is_sequential = strcmp(argv[1], "sequential") == 0;
+	bool is_random = strcmp(argv[1], "random") == 0;
+	if (!is_sequential && !is_random) {
+		errx(1, "First argument must be \"sequential\" or \"random\" not \"%s\".", argv[1]);
+	}
+	size_t blk_cnt;
+	unsigned zone_blk_cnt_exp;
+	if (is_sequential) {
+		if (argc != 3)
+			errx(1, "Bad usage.");
+		blk_cnt = strtol(argv[2], NULL, 10);
+	}
+	if (is_random) {
+		if (argc != 4)
+			errx(1, "Bad usage.");
+		blk_cnt = strtol(argv[2], NULL, 10);
+		zone_blk_cnt_exp = strtol(argv[3], NULL, 10);
+	}
+	/* """Walk""" the disk */
+	size_t blk = 0;
+	if (is_sequential) {
+		seq_state_t s = seq_state_init(blk_cnt);
+		while (seq_disk_walk(&blk, &s)) {
+			printf("%zu\n", blk);
+		}
+	}
+	else /* is_random */ {
+		rand_state_t s = rand_state_init(blk_cnt, zone_blk_cnt_exp);
+		while (rand_disk_walk(&blk, &s)) {
+			printf("%zu\n", blk);
+		}
+	}
+}

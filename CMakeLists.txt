@@ -14,14 +14,19 @@ add_executable(hddst main.c
         hash.h
         timespec.c
         timespec.h
+        walk_patterns.c
+        walk_patterns.h
 )
 add_executable(feistel_test feistel_test.c
         randwalk.c
 )
-
 add_executable(feistel_test_single feistel_test_single.c
         randwalk.c
 )
 add_executable(hash_test hash_test.c
         hash.c
+)
+add_executable(walk_patterns_test walk_pattern_test.c
+        walk_patterns.c
+        randwalk.c
 )
