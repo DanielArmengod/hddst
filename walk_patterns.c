@@ -49,6 +49,14 @@ rand_state_t rand_state_init(size_t blk_cnt, unsigned zone_blk_cnt_exp) {
 }
 
 bool rand_disk_walk(size_t *retval, rand_state_t *s) {
+	/* Three nested iterations:
+	 * At the top level iterate (randomly or sequentially, doesn't matter much) over all zones
+	 * For each zone iterate randomly over all its sub-zones
+	 * For each subzone iterate sequentially over all its blocks
+	 *
+	 * Each block has its own LBA that can be calculated. We hash this LBA to get a random offset into our buffer of
+	 * random data.
+	 * */
 	if (getenv("RANDSEED")) {
 		srandom(strtol(getenv("RANDSEED"), NULL, 10));
 	}

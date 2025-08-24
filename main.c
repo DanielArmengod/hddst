@@ -21,6 +21,7 @@
 #include "hash.h"
 #include "randwalk.h"
 #include "timespec.h"
+#include "walk_patterns.h"
 
 #define BLKSIZE 4096
 #define RANDBUFSIZE (BLKSIZE * 40)
@@ -194,7 +195,9 @@ int main(int argc, char** argv) {
 	/* Walk the disk */
 	struct timespec ts_last;
 	clock_gettime(CLOCK_REALTIME, &ts_last);
-	size_t blk, failure_cnt = 0;
+	size_t blk = 0;
+	size_t failure_cnt = 0;
+	size_t processed_blk_cnt = 0;
 	blk_arr_t failures = blk_array_init();
 	srandom(RAND_SEED_DISK_WALK);
 	// Buffer used for I/O to the disk
@@ -209,10 +212,11 @@ int main(int argc, char** argv) {
 	};
 
 	if (is_sequential) {
-		for (blk = 0; blk < num_blocks && !TERMINATE(); ++blk) {
+		seq_state_t state = seq_state_init(num_blocks);
+		while (seq_disk_walk(&blk, &state)) {
 			process_block(blk, &params);
-			// Report status each 256MiB
-			if (blk % (1024 * 64) == 1024 * 64 - 1) {
+			processed_blk_cnt += 1;
+			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 				double speed = calculate_speed(&ts_last);
 				if (is_write)
 					REPORT_STATUS("Block %zu, %zuMiB written, %f MiB/s, %zu failures\n", blk, blk/256, speed, failure_cnt);
@@ -222,65 +226,20 @@ int main(int argc, char** argv) {
 		}
 	}
 	else /* is_random */ {
-		/* Three nested iterations:
-		 * At the top level iterate (randomly or sequentially, doesn't matter much) over all zones
-		 * For each zone iterate randomly over all its sub-zones
-		 * For each subzone iterate sequentially over all its blocks
-		 *
-		 * Each block has its own LBA that can be calculated. We hash this LBA to get a random offset into our buffer of
-		 * random data.
-		 * */
-		const int    zone_blk_cnt_exponent = 18;  // There are 256 * 1024 * 4KiB blocks in 1GiB
-		const size_t disk_zone_size  = BLKSIZE * (1<<zone_blk_cnt_exponent); // 1GiB
-		const int    zone_size_range = zone_blk_cnt_exponent + 1;
-		size_t zone_cnt = num_blocks / (1<<zone_blk_cnt_exponent);
-		size_t last_zone_remainder = num_blocks % (1<<zone_blk_cnt_exponent);
-		size_t zone;
-		size_t blk_cnt = 0;
-		for (zone = 0; zone < zone_cnt && !TERMINATE(); ++zone) {
-			unsigned subzone_blk_cnt_exponent = random() % zone_size_range;
-			size_t   subzone_size	            = BLKSIZE << subzone_blk_cnt_exponent;
-			size_t   subzone_cnt              = 1<<(zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
-			size_t   subzone_idx, subzone;
-			printf("############ Zone %zu size exponent is %u, there are %zu subzones each %zu bytes big\n",
-			       zone, subzone_blk_cnt_exponent, subzone_cnt, subzone_size);
-			randwalk_state_t state;
-			init_randwalk_state(&state, zone_blk_cnt_exponent - subzone_blk_cnt_exponent);
-			for (subzone_idx = 0; subzone_idx < subzone_cnt && !TERMINATE(); ++subzone_idx) {
-				subzone = feistel(&state, subzone_idx);
-				size_t blk_idx;
-				for (blk_idx = 0; blk_idx < subzone_size/BLKSIZE && !TERMINATE(); ++blk_idx) {
-					blk = zone*(1<<zone_blk_cnt_exponent) + subzone*(1<<subzone_blk_cnt_exponent) + blk_idx;  // TODO move this outside the loop
-					process_block(blk, &params);
-					}
-					blk_cnt += 1;
-					// Report status each 256MiB
-					if (blk_cnt % (1024 * 64) == 0) {
-						double speed = calculate_speed(&ts_last);
-						if (is_write)
-							REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
-						else /* is_read */
-							REPORT_STATUS("%zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
-					}
-				}
-			}
-		printf("Random walk finished, now %zu blocks remaining in the last zone.\n", last_zone_remainder);
-		size_t blk_start = zone_cnt*(1<<zone_blk_cnt_exponent);
-		for (size_t blk_idx = 0; blk_idx < last_zone_remainder && !TERMINATE(); ++blk_idx) {
-			blk = blk_start + blk_idx;
+		const unsigned FOUR_K_BLOCKS_IN_1_GiB_EXPONENT = 30-12;
+		rand_state_t state = rand_state_init(num_blocks, FOUR_K_BLOCKS_IN_1_GiB_EXPONENT);
+		while (rand_disk_walk(&blk, &state)) {
 			process_block(blk, &params);
-			blk_cnt += 1;
-			// Report status each 256MiB
-			if (blk_cnt % (1024 * 64) == 0) {
+			processed_blk_cnt += 1;
+			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 				double speed = calculate_speed(&ts_last);
 				if (is_write)
-					REPORT_STATUS("Final zone, %zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
+					REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", processed_blk_cnt, processed_blk_cnt/256, speed, failure_cnt);
 				else /* is_read */
-					REPORT_STATUS("Final zone, %zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", blk_cnt, blk_cnt/256, speed, failure_cnt);
+					REPORT_STATUS("%zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", processed_blk_cnt, processed_blk_cnt/256, speed, failure_cnt);
 			}
 		}
 	}
-
 	printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
 	if (failures.size > 0) {
 		printf("Printing first MAX_BAD_BLOCKS failures\n");
