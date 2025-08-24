@@ -45,15 +45,10 @@ size_t get_disk_4k_blocks(int disk_fd) {
 	return (size_t) (ret / 4096);
 }
 
-/* Call as `burndisk <read|write> [sequential] <diskname>`
- * or      `burndisk <read|write> [random] <diskname>
- * zone_size is fixed at 1GiB but may be changed in the future
- * Outputs periodic status information and a final execution summary to stdout,
- * errors and exceptional conditions to stderr.
- */
-
 #define REPORT_STATUS(format, ...) \
 do { \
+	double elapsed; \
+  double speed = calculate_speed(&ts_last, &elapsed); \
 	if (stdout_is_file) { \
 		lseek(STDOUT_FILENO, 0, SEEK_SET); \
 		ftruncate(STDOUT_FILENO, 0); \
@@ -62,6 +57,16 @@ do { \
 		; \
 	} \
 	printf(format, ##__VA_ARGS__); \
+	write(4, &elapsed, sizeof(elapsed)); \
+} while (0)
+
+#define REPORT_STATUS_RANDWALK() \
+do { \
+	double elapsed; \
+	(void) calculate_speed(&ts_zone_last, &elapsed); \
+	uint64_t exp_as_u64 = (uint64_t) previous_subzone_blk_cnt_exp; \
+	write(5, &elapsed, sizeof(elapsed)); \
+	write(5, &exp_as_u64, sizeof(uint64_t)); \
 } while (0)
 
 typedef struct
@@ -122,15 +127,27 @@ end_read:
 	}
 }
 
-double calculate_speed(struct timespec *ts_last) {
+double calculate_speed(struct timespec *ts_last, double *elapsed) {
 	const double MiB_processed = 256;
 	struct timespec ts_now;
 	clock_gettime(CLOCK_REALTIME, &ts_now);
-	double elapsed = tstod(timespec_sub(ts_now, *ts_last));
+	*elapsed = tstod(timespec_sub(ts_now, *ts_last));
 	*ts_last = ts_now;
-	return MiB_processed / elapsed;
+	return MiB_processed / *elapsed;
 }
 
+/* Call as `burndisk <read|write> [sequential] <diskname>`
+ * or      `burndisk <read|write> [random] <diskname>
+ * zone_size is fixed at 1GiB but may be changed in the future
+ *
+ * Outputs periodic status information and a final execution summary to stdout,
+ * errors and exceptional conditions to stderr.
+ *
+ * Sequential pattern expects file descriptor 4 to be open for writing.
+ * Random pattern expects file descriptors 4 and 5 to be open for writing.
+ * FD 4 contains timestamps (double-precision float) at which 256MiB byte boundaries were written.
+ * FD 5 contains timestamps (double-precision float) and exponent (uint64_t) at zone change boundaries.
+ */
 int main(int argc, char** argv) {
 	/* Trap SIGTERM & SIGINT to exit gracefully */
 	struct sigaction sa = {
@@ -216,8 +233,8 @@ int main(int argc, char** argv) {
 		while (seq_disk_walk(&blk, &state)) {
 			process_block(blk, &params);
 			processed_blk_cnt += 1;
+			// Report status each 256MiB
 			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
-				double speed = calculate_speed(&ts_last);
 				if (is_write)
 					REPORT_STATUS("Block %zu, %zuMiB written, %f MiB/s, %zu failures\n", blk, blk/256, speed, failure_cnt);
 				else
@@ -228,19 +245,30 @@ int main(int argc, char** argv) {
 	else /* is_random */ {
 		const unsigned FOUR_K_BLOCKS_IN_1_GiB_EXPONENT = 30-12;
 		rand_state_t state = rand_state_init(num_blocks, FOUR_K_BLOCKS_IN_1_GiB_EXPONENT);
-		while (rand_disk_walk(&blk, &state)) {
+		struct timespec ts_zone_last = ts_last;
+		size_t previous_subzone_blk_cnt_exp;
+		bool zone_changed = false;
+		while (rand_disk_walk(&blk, &zone_changed, &previous_subzone_blk_cnt_exp, &state)) {
 			process_block(blk, &params);
 			processed_blk_cnt += 1;
+			// Report status each 256MiB
 			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
-				double speed = calculate_speed(&ts_last);
 				if (is_write)
 					REPORT_STATUS("%zu blocks, %zuMiB written, %f MiB/s, %zu failures\n", processed_blk_cnt, processed_blk_cnt/256, speed, failure_cnt);
 				else /* is_read */
 					REPORT_STATUS("%zu blocks, %zuMiB read, %f MiB/s, %zu failures\n", processed_blk_cnt, processed_blk_cnt/256, speed, failure_cnt);
 			}
+			// Report zone changes
+			if (zone_changed) {
+				zone_changed = false;
+				REPORT_STATUS_RANDWALK();
+			}
 		}
 	}
-	printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
+	if (is_write)
+		printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
+	else
+		printf("Disk write completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
 	if (failures.size > 0) {
 		printf("Printing first MAX_BAD_BLOCKS failures\n");
 		print_failures(&failures);

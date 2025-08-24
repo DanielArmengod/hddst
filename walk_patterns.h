@@ -33,6 +33,6 @@ typedef struct {
 seq_state_t seq_state_init(size_t blk_cnt);
 bool seq_disk_walk(size_t *retval, seq_state_t *s);
 rand_state_t rand_state_init(size_t blk_cnt, unsigned zone_blk_cnt_exp);
-bool rand_disk_walk(size_t *retval, rand_state_t *state);
+bool rand_disk_walk(size_t *retval, bool *zone_changed, size_t *previous_subzone_blk_cnt_exp, rand_state_t *state);
 
 #endif //HDDST_WALK_PATTERNS_H

@@ -48,7 +48,7 @@ rand_state_t rand_state_init(size_t blk_cnt, unsigned zone_blk_cnt_exp) {
 	return retval;
 }
 
-bool rand_disk_walk(size_t *retval, rand_state_t *s) {
+bool rand_disk_walk(size_t *retval, bool *zone_changed, size_t *previous_subzone_blk_cnt_exp, rand_state_t *s) {
 	/* Three nested iterations:
 	 * At the top level iterate (randomly or sequentially, doesn't matter much) over all zones
 	 * For each zone iterate randomly over all its sub-zones
@@ -77,12 +77,14 @@ bool rand_disk_walk(size_t *retval, rand_state_t *s) {
 		s->subzone += 1;
 		if (s->subzone == s->subzone_cnt) {
 			/* We've exhausted this zone */
+			*zone_changed = true;
 			// fprintf(stderr, "############## Zone of 2^%u blks-per-zone\n", s->zone_blk_cnt_exp);
 			s->zone += 1;
 			s->subzone = 0;
 			/* To open up a new zone we need to come up with the "blocks-per-subzone" value */
 			/* This will yield the "subzones-in-zone" count which is "blocks-in-zone"/"blocks_in_subzone" */
 			s->subzone_blk_cnt_exp = random() % (s->zone_blk_cnt_exp + 1);
+			*previous_subzone_blk_cnt_exp = s->subzone_blk_cnt_exp;
 			unsigned subzone_cnt_exp = s->zone_blk_cnt_exp - s->subzone_blk_cnt_exp;
 			s->subzone_cnt = 1<<subzone_cnt_exp;
 			init_randwalk_state(&s->feistel_state, subzone_cnt_exp);

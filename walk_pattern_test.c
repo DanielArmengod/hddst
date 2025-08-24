@@ -38,8 +38,14 @@ int main(int argc, char *argv[]) {
 	}
 	else /* is_random */ {
 		rand_state_t s = rand_state_init(blk_cnt, zone_blk_cnt_exp);
-		while (rand_disk_walk(&blk, &s)) {
+		size_t previous_subzone_blk_cnt_exp = 0;
+		bool zone_changed = false;
+		while (rand_disk_walk(&blk, &zone_changed, &previous_subzone_blk_cnt_exp, &s)) {
 			printf("%zu\n", blk);
+			if (zone_changed) {
+				zone_changed = false;
+				printf("New zone. Old zone's blk cnt exp: %zu\n", previous_subzone_blk_cnt_exp);
+			}
 		}
 	}
 }
