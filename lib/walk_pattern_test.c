@@ -2,7 +2,7 @@
 #include <err.h>
 #include <stdio.h>
 #include <string.h>
-
+#include <stdlib.h>
 
 /* Usage: walk_pattern_test <sequential> <blk_cnt>
  *        walk_pattern_test <random> <blk_cnt> <zone_blk_cnt_exp>

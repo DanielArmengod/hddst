@@ -2,7 +2,6 @@
 #define HDDST_WALK_PATTERNS_H
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdlib.h>
 
 #include "randwalk.h"
 

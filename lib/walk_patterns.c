@@ -2,9 +2,9 @@
 
 #include <assert.h>
 #include <err.h>
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 seq_state_t seq_state_init(size_t blk_cnt) {
 	seq_state_t retval = {

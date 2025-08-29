@@ -19,7 +19,6 @@
 
 #include "blkvec.h"
 #include "hash.h"
-#include "randwalk.h"
 #include "timespec.h"
 #include "walk_patterns.h"
 
