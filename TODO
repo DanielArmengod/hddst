@@ -1,6 +1,10 @@
 Distinguish I/O failures from content verification failures in `read` mode.
 Add support for checkpointing and restarting operation.
-
+ - ~5 minutes should be a good interval
+Add new walk pattern for feeding in the "bad blocks list" output from previous runs.
+Migrate opt parse to argp
+ - https://gist.github.com/sam-github/57f49711cd9073b35d22
+ - https://www.gnu.org/software/libc/manual/html_node/Argp.html
 
 Done items:
 Move the block processing code into a separate function to deduplicate code.
