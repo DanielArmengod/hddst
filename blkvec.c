@@ -7,7 +7,7 @@
 
 blk_arr_t blk_array_init() {
 	const size_t DEFAULT_CAP = 512;
-	void *data = malloc(DEFAULT_CAP * sizeof(size_t));
+	void *data = calloc(DEFAULT_CAP, sizeof(size_t));
 	blk_arr_t retval = {
 		.data = data,
 		.size = 0,
@@ -21,7 +21,7 @@ void push_blk(blk_arr_t *arr, size_t blk) {
 	if (arr->size >= MAX_BAD_BLOCKS)
 		return;
 	if (arr->size == arr->capacity) {
-		arr->data = realloc(arr->data, arr->capacity*2);
+		arr->data = reallocarray(arr->data, arr->capacity*2, sizeof(size_t));
 		arr->capacity *= 2;
 	}
 	arr->data[arr->size] = blk;
