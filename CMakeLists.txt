@@ -3,7 +3,7 @@ project(hddst C)
 
 set(CMAKE_C_STANDARD 11)
 
-#add_compile_options(-Wall)
+add_compile_options(-Wall)
 
 add_executable(hddst main.c
         blkvec.c
@@ -30,3 +30,4 @@ add_executable(walk_patterns_test walk_pattern_test.c
         walk_patterns.c
         randwalk.c
 )
+add_executable(ts4-conv ts4-conv.c)
