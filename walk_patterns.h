@@ -30,9 +30,19 @@ typedef struct {
 	randwalk_state_t feistel_state;
 } rand_state_t;
 
+typedef struct {
+	size_t curr_range;
+	size_t curr_length;
+	size_t range_cnt;
+	size_t *base;
+	size_t *length;
+} range_state_t;
+
 seq_state_t seq_state_init(size_t blk_cnt);
-bool seq_disk_walk(size_t *retval, seq_state_t *s);
+bool seq_disk_walk(size_t *retval, seq_state_t *state);
 rand_state_t rand_state_init(size_t blk_cnt, unsigned zone_blk_cnt_exp);
 bool rand_disk_walk(size_t *retval, bool *zone_changed, size_t *previous_subzone_blk_cnt_exp, rand_state_t *state);
+range_state_t range_state_init(char *range_spec);
+bool range_disk_walk(size_t *retval, range_state_t *state);
 
 #endif //HDDST_WALK_PATTERNS_H

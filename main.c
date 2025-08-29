@@ -136,8 +136,16 @@ double calculate_speed(struct timespec *ts_last, double *elapsed) {
 	return MiB_processed / *elapsed;
 }
 
-/* Call as `burndisk <read|write> [sequential] <diskname>`
- * or      `burndisk <read|write> [random] <diskname>
+typedef enum {
+	WALK_INVALID,
+	WALK_SEQ,
+	WALK_RAND,
+	WALK_RANGE,
+} walk_type_e;
+
+/* Call as `hddst <read|write> sequential <diskname>`
+ * or      `hddst <read|write> random <diskname>
+ * or      `hddst <read|write> range <range-spec> <diskname>
  * zone_size is fixed at 1GiB but may be changed in the future
  *
  * Outputs periodic status information and a final execution summary to stdout,
@@ -155,22 +163,29 @@ int main(int argc, char** argv) {
 	};
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
-	char* prog_name = argc >= 1 ? argv[0] : "burndisk";
-	if (argc != 4) {
-		errx(1, "Usage: %s <read|write> <sequential|random> diskname", prog_name);
-	}
+	char* prog_name = argc >= 1 ? argv[0] : "hddst";
+	// if (argc != 4) {
+	// 	errx(1, "Usage: %s <read|write> <sequential|random> diskname", prog_name);
+	// }
+	walk_type_e walk_type =	WALK_INVALID;
 	bool is_read = strcmp(argv[1], "read") == 0;
 	bool is_write = strcmp(argv[1], "write") == 0;
+	char *range_spec;
 	if (!is_read && !is_write) {
 		errx(1, "First argument must be \"read\" or \"write\" not \"%s\".", argv[1]);
 	}
-	bool is_sequential = strcmp(argv[2], "sequential") == 0;
-	bool is_random = strcmp(argv[2], "random") == 0;
-	if (!is_sequential && !is_random) {
-		errx(1, "Second argument must be \"sequential\" or \"random\" not \"%s\".", argv[1]);
+	if (strcmp(argv[2], "sequential") == 0)
+		walk_type = WALK_SEQ;
+	else if (strcmp(argv[2], "random") == 0)
+		walk_type = WALK_RAND;
+	else if (strcmp(argv[2], "range") == 0) {
+		walk_type = WALK_RANGE;
+		range_spec = argv[3];
+		argv[3] = argv[4]; // shift
 	}
-	char* diskname = argv[3];
-
+	else
+		errx(1, "Second argument must be \"sequential\", \"random\" or \"range\" not \"%s\".", argv[1]);
+	char *diskname = argv[3];
 	/* Open the block device and get its size */
 	int disk_fd = open(diskname, O_RDWR | O_DIRECT, 0); // FIXME: O_SYNC necessary to detect write errors?
 	if (disk_fd == -1) {
@@ -228,11 +243,10 @@ int main(int argc, char** argv) {
 		.failures = &failures
 	};
 
-	if (is_sequential) {
+	if (walk_type == WALK_SEQ) {
 		seq_state_t state = seq_state_init(num_blocks);
-		while (seq_disk_walk(&blk, &state)) {
+		while (seq_disk_walk(&blk, &state) && !TERMINATE()) {
 			process_block(blk, &params);
-			processed_blk_cnt += 1;
 			// Report status each 256MiB
 			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 				if (is_write)
@@ -240,17 +254,17 @@ int main(int argc, char** argv) {
 				else
 					REPORT_STATUS("Block %zu, %zuMiB verified, %f MiB/s, %zu failures\n", blk, blk / 256, speed, failure_cnt);
 			}
+			processed_blk_cnt += 1;
 		}
 	}
-	else /* is_random */ {
+	else if (walk_type == WALK_RAND) {
 		const unsigned FOUR_K_BLOCKS_IN_1_GiB_EXPONENT = 30-12;
 		rand_state_t state = rand_state_init(num_blocks, FOUR_K_BLOCKS_IN_1_GiB_EXPONENT);
 		struct timespec ts_zone_last = ts_last;
 		size_t previous_subzone_blk_cnt_exp;
 		bool zone_changed = false;
-		while (rand_disk_walk(&blk, &zone_changed, &previous_subzone_blk_cnt_exp, &state)) {
+		while (rand_disk_walk(&blk, &zone_changed, &previous_subzone_blk_cnt_exp, &state) && !TERMINATE()) {
 			process_block(blk, &params);
-			processed_blk_cnt += 1;
 			// Report status each 256MiB
 			if (processed_blk_cnt % (1024 * 64) == 1024 * 64 - 1) {
 				if (is_write)
@@ -263,12 +277,33 @@ int main(int argc, char** argv) {
 				zone_changed = false;
 				REPORT_STATUS_RANDWALK();
 			}
+			processed_blk_cnt += 1;
 		}
 	}
-	if (is_write)
-		printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
-	else
-		printf("Disk write completed. %zu blocks, %zuMiB verified, %zu failures\n", blk, blk / 256, failure_cnt);
+	else if (walk_type == WALK_RANGE) {
+		range_state_t state = range_state_init(range_spec);
+		while (range_disk_walk(&blk, &state)) {
+			process_block(blk, &params);
+			processed_blk_cnt += 1;
+		}
+	}
+	switch (walk_type) {
+	case WALK_SEQ:
+	case WALK_RAND:
+		if (is_read)
+			printf("Disk verification completed. %zu blocks, %zuMiB verified, %zu failures\n", processed_blk_cnt, processed_blk_cnt / 256, failure_cnt);
+		else
+			printf("Disk write completed. %zu blocks, %zuMiB written, %zu failures\n", processed_blk_cnt, processed_blk_cnt / 256, failure_cnt);
+		break;
+	case WALK_RANGE:
+		if (is_read)
+			printf("Range verification completed. %zu blocks (%zu MiB), %zu failures\n", processed_blk_cnt, processed_blk_cnt / 256, failure_cnt);
+		if (is_write)
+			printf("Range write complete. %zu blocks (%zu MiB), %zu failures\n", processed_blk_cnt, processed_blk_cnt / 256, failure_cnt);
+		break;
+	default:
+		assert(false); // Unreachable
+	}
 	if (failures.size > 0) {
 		printf("Printing first MAX_BAD_BLOCKS failures\n");
 		print_failures(&failures);

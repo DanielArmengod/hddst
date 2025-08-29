@@ -7,3 +7,5 @@ Move the block processing code into a separate function to deduplicate code.
 Replace explicit `for` loops with iterators, see how it changes how the code looks like.
  - Complicated patterns such as the "triple-nested + remainder" random walk can probably be reduced to a pulling from a single iterator that handles all that complexity.
 Add support to emit time-series progress data so that progress over time can be visualized in a graph.
+Add support for specifying a set of blocks to be targeted, instead of doing the whole disk
+ - This was added as the "range" iterator
