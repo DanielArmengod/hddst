@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <time.h>
 #include <aio.h>
+#include <errno.h>
 
 #include "blkvec.h"
 #include "hash.h"
@@ -72,7 +73,9 @@ typedef struct
 {
 	const void *randbuf;
 	void *io_buf;
-	blk_arr_t *failures;
+	blk_arr_t *io_failures;
+	blk_arr_t *io_errnos;
+	blk_arr_t *verification_failures;
 	size_t *failure_cnt;
 	long salt;
 	int disk_fd;
@@ -82,7 +85,9 @@ typedef struct
 void process_block(size_t blk, process_block_params_t *params) {
 	const void *randbuf = params->randbuf;
 	void *io_buf = params->io_buf;
-	blk_arr_t *failures = params->failures;
+	blk_arr_t *io_failures = params->io_failures;
+	blk_arr_t *io_errnos = params->io_errnos;
+	blk_arr_t *verification_failures = params->verification_failures;
 	size_t *failure_cnt = params->failure_cnt;
 	long salt = params->salt;  // TODO incorporate this in the ejb_hash function
 	int disk_fd = params->disk_fd;
@@ -98,14 +103,18 @@ void process_block(size_t blk, process_block_params_t *params) {
 		/* Tag the pattern in the middle of the block with its block number */
 		*tag = blk;
 		if (pwrite(disk_fd, io_buf, BLKSIZE, pos) == -1) {
-			push_blk(failures, blk);
+			int saved_errno = errno;
+			push_blk(io_failures, blk);
+			push_blk(io_errnos, (size_t) saved_errno);
 			*failure_cnt+=1;
 		}
 	}
 
 	else /* is_read */ {
 		if (pread(disk_fd, io_buf, BLKSIZE, pos) != BLKSIZE) {
-			push_blk(failures, blk);
+			int saved_errno = errno;
+			push_blk(io_failures, blk);
+			push_blk(io_errnos, (size_t) saved_errno);
 			*failure_cnt+=1;
 			goto end_read;
 		}
@@ -116,7 +125,7 @@ void process_block(size_t blk, process_block_params_t *params) {
 		memcpy(mid_window, &blk, sizeof(saved_tag));
 		/* Verify the block */
 		if (memcmp(randbuf_window, io_buf, BLKSIZE) != 0) {
-			push_blk(failures, blk);
+			push_blk(verification_failures, blk);
 			*failure_cnt+=1;
 		}
 		/* Restore the random pattern in the middle of the window */
@@ -229,7 +238,9 @@ int main(int argc, char** argv) {
 	size_t blk = 0;
 	size_t failure_cnt = 0;
 	size_t processed_blk_cnt = 0;
-	blk_arr_t failures = blk_array_init();
+	blk_arr_t io_failures = blk_array_init();
+	blk_arr_t verification_failures = blk_array_init();
+	blk_arr_t io_errnos = blk_array_init();
 	srandom(RAND_SEED_DISK_WALK);
 	// Buffer used for I/O to the disk
 	void* io_buf = mmap(NULL, BLKSIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
@@ -239,7 +250,9 @@ int main(int argc, char** argv) {
 		.randbuf = randbuf,
 		.io_buf = io_buf,
 		.failure_cnt = &failure_cnt,
-		.failures = &failures
+		.io_failures = &io_failures,
+		.io_errnos = &io_errnos,
+		.verification_failures = &verification_failures
 	};
 
 	if (walk_type == WALK_SEQ) {
@@ -303,8 +316,12 @@ int main(int argc, char** argv) {
 	default:
 		assert(false); // Unreachable
 	}
-	if (failures.size > 0) {
-		printf("Printing first MAX_BAD_BLOCKS failures\n");
-		print_failures(&failures);
+	if (io_failures.size > 0) {
+		printf("Printing first MAX_BAD_BLOCKS I/O failures\n");
+		print_failures(&io_failures, NULL);
+	}
+	if (verification_failures.size > 0) {
+		printf("Printing first MAX_BAD_BLOCKS verification failures\n");
+		print_failures(&verification_failures, &io_errnos);
 	}
 }

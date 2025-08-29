@@ -1,5 +1,6 @@
 #include "blkvec.h"
 
+#include <assert.h>
 #include <stdlib.h>
 #include <err.h>
 #include <stdio.h>
@@ -28,18 +29,34 @@ void push_blk(blk_arr_t *arr, size_t blk) {
 	arr->size += 1;
 }
 
-void print_failures(blk_arr_t *failures) {
+/* `errnos` can be NULL in which case only the blocks in `failed_blk_list` are printed 1 per line.
+ * If `errnos` is not NULL then each line prints the block from `failed_blk_list`, a comma, and the associated `errno`.
+ */
+void print_failures(blk_arr_t *failed_blk_list, blk_arr_t *errnos) {
 	// SIZE_MAX is 20 decimal digits maximum, +1 for the \n + 1 for the \0 at the very end
-	char *errors_buf = (char*) malloc(21*failures->size + 1);
-	size_t remaining = 21*failures->size + 1;
+	char *errors_buf;
+	size_t errors_buf_size;
+	if (!errnos) {
+		errors_buf_size = 21*failed_blk_list->size + 1;
+		errors_buf = (char*) malloc(errors_buf_size);
+	}
+	else {
+		errors_buf_size = 42*failed_blk_list->size + 1;
+		errors_buf = (char*) malloc(errors_buf_size);
+		assert(failed_blk_list->size == errnos->size);
+	}
+	size_t remaining = errors_buf_size;
 	char *_cur = errors_buf;
-	for (int i = 0; i < failures->size; ++i) {
-		int _r = snprintf(_cur, remaining, "%zu\n", failures->data[i]);
+	for (int i = 0; i < failed_blk_list->size; ++i) {
+		int _r;
+		if (!errnos)
+			_r = snprintf(_cur, remaining, "%zu\n", failed_blk_list->data[i]);
+		else
+			_r = snprintf(_cur, remaining, "%zu,%zu\n", failed_blk_list->data[i], errnos->data[i]);
 		_cur += _r;
 		remaining -= _r;
 		// TODO: Check that the substraction can be performed without underflowing.
 	}
-	printf("List of failed blocks:\n");
 	remaining = _cur - errors_buf;
 	_cur = errors_buf;
 	while (remaining > 0) {
@@ -47,7 +64,7 @@ void print_failures(blk_arr_t *failures) {
 		if (_r > 0) {
 			remaining -= _r;
 		} else {
-			warn("fwrite failed, errno may be set");
+			warn("fwrite failed, cannot dump list of bad blocks");
 			return;
 		}
 	}

@@ -1,4 +1,3 @@
-Distinguish I/O failures from content verification failures in `read` mode.
 Add support for checkpointing and restarting operation.
  - ~5 minutes should be a good interval
 Add new walk pattern for feeding in the "bad blocks list" output from previous runs.
@@ -13,3 +12,4 @@ Replace explicit `for` loops with iterators, see how it changes how the code loo
 Add support to emit time-series progress data so that progress over time can be visualized in a graph.
 Add support for specifying a set of blocks to be targeted, instead of doing the whole disk
  - This was added as the "range" iterator
+Distinguish I/O failures from content verification failures in `read` mode.

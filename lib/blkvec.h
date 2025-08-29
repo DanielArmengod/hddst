@@ -14,6 +14,6 @@ blk_arr_t blk_array_init();
 
 void push_blk(blk_arr_t *arr, size_t blk);
 
-void print_failures(blk_arr_t *failures);
+void print_failures(blk_arr_t *failed_blk_list, blk_arr_t *errnos_list);
 
 #endif //UNTITLED_BLKVEC_H
